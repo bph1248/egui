@@ -88,12 +88,17 @@ impl EasyMarkEditor {
 
             ui.add(
                 egui::TextEdit::multiline(code)
+                    .hint_text("EasyMark source")
                     .desired_width(f32::INFINITY)
                     .font(egui::TextStyle::Monospace) // for cursor height
                     .layouter(&mut layouter),
             )
         } else {
-            ui.add(egui::TextEdit::multiline(code).desired_width(f32::INFINITY))
+            ui.add(
+                egui::TextEdit::multiline(code)
+                    .hint_text("EasyMark source")
+                    .desired_width(f32::INFINITY),
+            )
         };
 
         if let Some(mut state) = TextEdit::load_state(ui.ctx(), response.id)
@@ -122,7 +127,7 @@ pub const SHORTCUT_INDENT: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::CTRL.plus(Modifiers::SHIFT), Key::E);
 
 fn nested_hotkeys_ui(ui: &mut egui::Ui) {
-    egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
+    egui::Grid::new("shortcuts").show(ui, |ui| {
         let mut label = |shortcut, what| {
             ui.label(what);
             ui.weak(ui.ctx().format_shortcut(&shortcut));

@@ -1,6 +1,7 @@
 #![warn(missing_docs)] // Let's keep this file well-documented.` to memory.rs
 
-use std::num::NonZeroUsize;
+use alloc::sync::Arc;
+use core::num::NonZeroUsize;
 
 use ahash::{HashMap, HashSet};
 use epaint::emath::TSTransform;
@@ -173,7 +174,7 @@ pub enum FocusDirection {
 }
 
 impl FocusDirection {
-    fn is_cardinal(&self) -> bool {
+    pub(crate) fn is_cardinal(&self) -> bool {
         match self {
             Self::Up | Self::Right | Self::Down | Self::Left => true,
 
@@ -193,11 +194,11 @@ impl FocusDirection {
 pub struct Options {
     /// The default style for new [`Ui`](crate::Ui):s in dark mode.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub dark_style: std::sync::Arc<Style>,
+    pub dark_style: Arc<Style>,
 
     /// The default style for new [`Ui`](crate::Ui):s in light mode.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub light_style: std::sync::Arc<Style>,
+    pub light_style: Arc<Style>,
 
     /// Preference for selection between dark and light [`crate::Context::global_style`]
     /// as the active style used by all subsequent windows, panels, etc.
@@ -325,8 +326,8 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
-            dark_style: std::sync::Arc::new(Theme::Dark.default_style()),
-            light_style: std::sync::Arc::new(Theme::Light.default_style()),
+            dark_style: Arc::new(Theme::Dark.default_style()),
+            light_style: Arc::new(Theme::Light.default_style()),
             theme_preference: Default::default(),
             fallback_theme: Theme::Dark,
             system_theme: None,
@@ -368,14 +369,14 @@ impl Options {
         }
     }
 
-    pub(crate) fn style(&self) -> &std::sync::Arc<Style> {
+    pub(crate) fn style(&self) -> &Arc<Style> {
         match self.theme() {
             Theme::Dark => &self.dark_style,
             Theme::Light => &self.light_style,
         }
     }
 
-    pub(crate) fn style_mut(&mut self) -> &mut std::sync::Arc<Style> {
+    pub(crate) fn style_mut(&mut self) -> &mut Arc<Style> {
         match self.theme() {
             Theme::Dark => &mut self.dark_style,
             Theme::Light => &mut self.light_style,
@@ -410,7 +411,7 @@ impl Options {
         use crate::Widget as _;
         use crate::containers::CollapsingHeader;
 
-        CollapsingHeader::new("⚙ Options")
+        CollapsingHeader::new("⚙️ Options")
             .default_open(false)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -441,18 +442,18 @@ impl Options {
         CollapsingHeader::new("🎑 Style")
             .default_open(true)
             .show(ui, |ui| {
-                theme_preference.radio_buttons(ui);
+                theme_preference.buttons(ui);
 
                 ui.checkbox(sync_window_theme, "Sync window theme with egui theme");
 
-                let style = std::sync::Arc::make_mut(match theme {
+                let style = Arc::make_mut(match theme {
                     Theme::Dark => dark_style,
                     Theme::Light => light_style,
                 });
                 style.ui(ui);
             });
 
-        CollapsingHeader::new("✒ Painting")
+        CollapsingHeader::new("✒️ Painting")
             .default_open(false)
             .show(ui, |ui| {
                 tessellation_options.ui(ui);
@@ -461,7 +462,7 @@ impl Options {
                 });
             });
 
-        CollapsingHeader::new("🖱 Input")
+        CollapsingHeader::new("🖱️ Input")
             .default_open(false)
             .show(ui, |ui| {
                 input_options.ui(ui);
@@ -513,10 +514,8 @@ pub(crate) struct Focus {
     /// the UI later than the currently focused one).
     id_two_frames_ago: Option<Id>,
 
-    /// The ID of a widget to give the focus to in the next frame.
-    id_next_frame: Option<Id>,
-
-    id_requested_by_accesskit: Option<accesskit::NodeId>,
+    /// The widget to give the focus to in the next frame.
+    widget_next_frame: Option<FocusWidget>,
 
     /// If set, the next widget that is interested in focus will automatically get it.
     /// Probably because the user pressed Tab.
@@ -543,6 +542,11 @@ pub(crate) struct Focus {
 struct FocusWidget {
     pub id: Id,
     pub filter: EventFilter,
+
+    /// Which way the focus moved to get to this widget. Tab is [`FocusDirection::Next`].
+    ///
+    /// [`FocusDirection::None`] if it got the focus some other way, such as a click.
+    pub via: FocusDirection,
 }
 
 impl FocusWidget {
@@ -550,7 +554,18 @@ impl FocusWidget {
         Self {
             id,
             filter: Default::default(),
+            via: FocusDirection::None,
         }
+    }
+
+    /// Sets which way the focus moved to get to the widget.
+    ///
+    /// Add this when Tab, Shift-Tab or an arrow key moved the focus.
+    /// Leave it out for anything else, such as a click.
+    #[inline]
+    pub fn via(mut self, direction: FocusDirection) -> Self {
+        self.via = direction;
+        self
     }
 }
 
@@ -570,14 +585,14 @@ impl Focus {
     fn begin_pass(&mut self, new_input: &crate::data::input::RawInput) {
         self.id_two_frames_ago = self.id_previous_frame;
         self.id_previous_frame = self.focused();
-        if let Some(id) = self.id_next_frame.take() {
-            self.focused_widget = Some(FocusWidget::new(id));
+        if let Some(widget) = self.widget_next_frame.take() {
+            self.focused_widget = Some(widget);
         }
         let event_filter = self.focused_widget.map(|w| w.filter).unwrap_or_default();
 
-        self.id_requested_by_accesskit = None;
-
         self.focus_direction = FocusDirection::None;
+
+        let mut focus_requested_by_accesskit = None;
 
         for event in &new_input.events {
             if !event_filter.matches(event)
@@ -615,8 +630,21 @@ impl Focus {
             }) = event
                 && *target_tree == accesskit::TreeId::ROOT
             {
-                self.id_requested_by_accesskit = Some(*target_node);
+                focus_requested_by_accesskit = Some(*target_node);
             }
+        }
+
+        // Handle accesskit focus requests
+        let newly_focused = focus_requested_by_accesskit.and_then(|node_id| {
+            self.focus_widgets_cache
+                .keys()
+                .find(|id| id.accesskit_id() == node_id)
+                .copied()
+        });
+        if let Some(id) = newly_focused {
+            self.focused_widget = Some(FocusWidget::new(id));
+            self.give_to_next = false;
+            self.reset_focus();
         }
     }
 
@@ -624,7 +652,7 @@ impl Focus {
         if self.focus_direction.is_cardinal()
             && let Some(found_widget) = self.find_widget_in_direction(used_ids)
         {
-            self.focused_widget = Some(FocusWidget::new(found_widget));
+            self.focused_widget = Some(FocusWidget::new(found_widget).via(self.focus_direction));
         }
 
         if let Some(focused_widget) = self.focused_widget {
@@ -645,20 +673,13 @@ impl Focus {
     }
 
     fn interested_in_focus(&mut self, id: Id) {
-        if self.id_requested_by_accesskit == Some(id.accesskit_id()) {
-            self.focused_widget = Some(FocusWidget::new(id));
-            self.id_requested_by_accesskit = None;
-            self.give_to_next = false;
-            self.reset_focus();
-        }
-
         // The rect is updated at the end of the frame.
         self.focus_widgets_cache
             .entry(id)
             .or_insert(Rect::EVERYTHING);
 
         if self.give_to_next && !self.had_focus_last_frame(id) {
-            self.focused_widget = Some(FocusWidget::new(id));
+            self.focused_widget = Some(FocusWidget::new(id).via(FocusDirection::Next));
             self.give_to_next = false;
         } else if self.focused() == Some(id) {
             if self.focus_direction == FocusDirection::Next {
@@ -666,7 +687,10 @@ impl Focus {
                 self.give_to_next = true;
                 self.reset_focus();
             } else if self.focus_direction == FocusDirection::Previous {
-                self.id_next_frame = self.last_interested; // frame-delay so gained_focus works
+                // frame-delay so gained_focus works
+                self.widget_next_frame = self
+                    .last_interested
+                    .map(|id| FocusWidget::new(id).via(FocusDirection::Previous));
                 self.reset_focus();
             }
         } else if self.focus_direction == FocusDirection::Next
@@ -674,14 +698,16 @@ impl Focus {
             && !self.give_to_next
         {
             // nothing has focus and the user pressed tab - give focus to the first widgets that wants it:
-            self.focused_widget = Some(FocusWidget::new(id));
+            self.focused_widget = Some(FocusWidget::new(id).via(FocusDirection::Next));
             self.reset_focus();
         } else if self.focus_direction == FocusDirection::Previous
             && self.focused_widget.is_none()
             && !self.give_to_next
         {
             // nothing has focus and the user pressed Shift+Tab - give focus to the last widgets that wants it:
-            self.focused_widget = self.last_interested.map(FocusWidget::new);
+            self.focused_widget = self
+                .last_interested
+                .map(|id| FocusWidget::new(id).via(FocusDirection::Previous));
             self.reset_focus();
         }
 
@@ -913,11 +939,45 @@ impl Memory {
     /// Give keyboard focus to a specific widget.
     /// See also [`crate::Response::request_focus`].
     ///
-    /// Calling this will interrupt IME composition.
+    /// Calling this will interrupt IME composition, unless the widget already has focus.
     #[inline(always)]
     pub fn request_focus(&mut self, id: Id) {
+        // Re-requesting focus for the already-focused widget must not interrupt composition:
+        // callers do that every frame (e.g. `TextEdit` while dragging), and on Android an
+        // interrupt means hiding and re-showing the soft keyboard.
+        let focus_changed = !self.has_focus(id);
         self.focus_mut().focused_widget = Some(FocusWidget::new(id));
-        self.interrupt_ime();
+        if focus_changed {
+            self.interrupt_ime();
+        }
+    }
+
+    /// Defer focus until the next pass so an already rendered widget sees `gained_focus`.
+    pub(crate) fn request_focus_next_frame(&mut self, id: Id) {
+        let focus_changed = !self.has_focus(id);
+        self.focus_mut().widget_next_frame = Some(FocusWidget::new(id));
+        if focus_changed {
+            self.interrupt_ime();
+        }
+    }
+
+    /// How the keyboard focus got to the focused widget.
+    ///
+    /// Returns `None` if no widget has the focus.
+    ///
+    /// This is [`FocusDirection::Next`] after Tab and [`FocusDirection::Previous`] after
+    /// Shift-Tab. A move started with [`Self::move_focus`] counts too.
+    ///
+    /// It is [`FocusDirection::None`] if the widget got the focus without a direction, such as
+    /// by a click or [`Self::request_focus`].
+    ///
+    /// Use it together with [`crate::Response::gained_focus`] in a widget that has focusable
+    /// parts of its own. It tells you whether to start at the first or the last part.
+    ///
+    /// See also [`crate::Response::focused_via`].
+    pub fn focused_via(&self) -> Option<FocusDirection> {
+        let widget = self.focus()?.focused_widget?;
+        Some(widget.via)
     }
 
     /// Surrender keyboard focus for a specific widget.
@@ -925,6 +985,16 @@ impl Memory {
     #[inline(always)]
     pub fn surrender_focus(&mut self, id: Id) {
         let focus = self.focus_mut();
+        if focus.focused() == Some(id) {
+            focus.focused_widget = None;
+        }
+    }
+
+    /// Stop offering keyboard focus for a specific widget.
+    #[inline(always)]
+    pub fn ignore_focus(&mut self, id: Id) {
+        let focus = self.focus_mut();
+        focus.focus_widgets_cache.remove(&id);
         if focus.focused() == Some(id) {
             focus.focused_widget = None;
         }
@@ -942,7 +1012,7 @@ impl Memory {
         if let Some(modal_layer) = self.focus().and_then(|f| f.top_modal_layer) {
             matches!(
                 self.areas().compare_order(layer_id, modal_layer),
-                std::cmp::Ordering::Equal | std::cmp::Ordering::Greater
+                core::cmp::Ordering::Equal | core::cmp::Ordering::Greater
             )
         } else {
             true
@@ -976,13 +1046,19 @@ impl Memory {
         self.focus_mut().interested_in_focus(id);
     }
 
+    /// The navigation request after applying the focused widget's event filter.
+    pub(crate) fn focus_direction(&self) -> FocusDirection {
+        self.focus()
+            .map_or(FocusDirection::None, |focus| focus.focus_direction)
+    }
+
     /// Limit focus to widgets on the given layer and above.
     /// If this is called multiple times per frame, the top layer wins.
     pub fn set_modal_layer(&mut self, layer_id: LayerId) {
         if let Some(current) = self.focus().and_then(|f| f.top_modal_layer_current_frame)
             && matches!(
                 self.areas().compare_order(layer_id, current),
-                std::cmp::Ordering::Less
+                core::cmp::Ordering::Less
             )
         {
             return;
@@ -1012,8 +1088,8 @@ impl Memory {
     }
 
     /// Obtain the previous rectangle of an area.
-    pub fn area_rect(&self, id: impl Into<Id>) -> Option<Rect> {
-        self.areas().get(id.into()).map(|state| state.rect())
+    pub fn area_rect(&self, id: Id) -> Option<Rect> {
+        self.areas().get(id).map(|state| state.rect())
     }
 
     pub(crate) fn interaction(&self) -> &InteractionState {
@@ -1223,17 +1299,30 @@ impl Areas {
     /// Compare the order of two layers, based on the order list from last frame.
     ///
     /// May return [`std::cmp::Ordering::Equal`] if the layers are not in the order list.
-    pub(crate) fn compare_order(&self, a: LayerId, b: LayerId) -> std::cmp::Ordering {
+    pub(crate) fn compare_order(&self, a: LayerId, b: LayerId) -> core::cmp::Ordering {
         // Sort by layer `order` first and use `order_map` to resolve disputes.
         // If `order_map` only contains one layer ID, then the other one will be
         // lower because `None < Some(x)`.
         match a.order.cmp(&b.order) {
-            std::cmp::Ordering::Equal => self.order_map.get(&a).cmp(&self.order_map.get(&b)),
+            core::cmp::Ordering::Equal => self.order_map.get(&a).cmp(&self.order_map.get(&b)),
             cmp => cmp,
         }
     }
 
-    pub(crate) fn set_state(&mut self, layer_id: LayerId, state: area::AreaState) {
+    /// Set the state of the area of the given layer for this pass.
+    ///
+    /// [`crate::Area`] does this for you. Call it yourself for a layer you show without an
+    /// [`crate::Area`] (e.g. with [`crate::UiBuilder::layer_id`]) that should still be found by
+    /// [`Self::layer_id_at`], so that it gets the hover and the scroll wheel over its rectangle
+    /// instead of the layers behind it.
+    ///
+    /// The rectangle is [`crate::AreaState::rect`], in the coordinates of the layer
+    /// (before any [`crate::Context::set_transform_layer`]).
+    /// If [`crate::AreaState::interactable`] is `false`, the pointer goes through the layer.
+    ///
+    /// Call this every pass the layer is shown.
+    /// Once you stop, the layer is still found for one more pass, like an [`crate::Area`] that is no longer shown.
+    pub fn set_state(&mut self, layer_id: LayerId, state: area::AreaState) {
         self.visible_areas_current_frame.insert(layer_id);
         self.areas.insert(layer_id.id, state);
         if !self.order.contains(&layer_id) {
@@ -1266,17 +1355,20 @@ impl Areas {
         None
     }
 
+    /// Was this layer visible last frame?
     pub fn visible_last_frame(&self, layer_id: &LayerId) -> bool {
         self.visible_areas_last_frame.contains(layer_id)
     }
 
+    /// Was this layer visible last frame, or is it visible this frame?
     pub fn is_visible(&self, layer_id: &LayerId) -> bool {
         self.visible_areas_last_frame.contains(layer_id)
             || self.visible_areas_current_frame.contains(layer_id)
     }
 
+    /// All layers that were visible last frame, or are visible this frame.
     pub fn visible_layer_ids(&self) -> ahash::HashSet<LayerId> {
-        std::iter::chain(
+        core::iter::chain(
             &self.visible_areas_last_frame,
             &self.visible_areas_current_frame,
         )
@@ -1292,6 +1384,7 @@ impl Areas {
             .filter_map(|layer| Some((layer, self.get(layer.id)?)))
     }
 
+    /// Move this layer to the top of its [`Order`], and mark it as visible.
     pub fn move_to_top(&mut self, layer_id: LayerId) {
         self.visible_areas_current_frame.insert(layer_id);
         self.wants_to_be_on_top.insert(layer_id);
@@ -1328,6 +1421,7 @@ impl Areas {
         }
     }
 
+    /// The top-most layer of the given [`Order`], ignoring sublayers.
     pub fn top_layer_id(&self, order: Order) -> Option<LayerId> {
         self.order
             .iter()
@@ -1365,7 +1459,7 @@ impl Areas {
             ..
         } = self;
 
-        std::mem::swap(visible_areas_last_frame, visible_areas_current_frame);
+        core::mem::swap(visible_areas_last_frame, visible_areas_current_frame);
         visible_areas_current_frame.clear();
 
         order.sort_by_key(|layer| (layer.order, wants_to_be_on_top.contains(layer)));
@@ -1374,7 +1468,7 @@ impl Areas {
         // For all layers with sublayers, put the sublayers directly after the parent layer:
         // (it doesn't matter in which order we replace parents with their children)
         #[expect(clippy::iter_over_hash_type)]
-        for (parent, children) in std::mem::take(sublayers) {
+        for (parent, children) in core::mem::take(sublayers) {
             let mut moved_layers = vec![parent]; // parent first…
 
             order.retain(|l| {
@@ -1402,18 +1496,19 @@ impl Areas {
 
 // ----------------------------------------------------------------------------
 
-#[test]
-fn memory_impl_send_sync() {
-    fn assert_send_sync<T: Send + Sync>() {}
+// Compile-time check that `Memory` is `Send + Sync` on every target.
+// Deliberately not a `#[test]`: tests never run on wasm, but `cargo check` does.
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Memory>();
-}
+};
 
 // Regression test for https://github.com/emilk/egui/issues/2142.
 #[test]
 fn lost_focus_fires_after_mid_frame_focus_transfer() {
     use crate::data::input::RawInput;
-    let a = Id::new("A");
-    let b = Id::new("B");
+    let a = Id::unique("A");
+    let b = Id::unique("B");
     let mut focus = Focus::default();
     let raw = RawInput::default();
 
@@ -1459,13 +1554,13 @@ fn lost_focus_fires_after_mid_frame_focus_transfer() {
 #[test]
 fn order_map_total_ordering() {
     let mut layers = [
-        LayerId::new(Order::Tooltip, Id::new("a")),
-        LayerId::new(Order::Background, Id::new("b")),
-        LayerId::new(Order::Background, Id::new("c")),
-        LayerId::new(Order::Tooltip, Id::new("d")),
-        LayerId::new(Order::Background, Id::new("e")),
-        LayerId::new(Order::Background, Id::new("f")),
-        LayerId::new(Order::Tooltip, Id::new("g")),
+        LayerId::new(Order::Tooltip, Id::unique("a")),
+        LayerId::new(Order::Background, Id::unique("b")),
+        LayerId::new(Order::Background, Id::unique("c")),
+        LayerId::new(Order::Tooltip, Id::unique("d")),
+        LayerId::new(Order::Background, Id::unique("e")),
+        LayerId::new(Order::Background, Id::unique("f")),
+        LayerId::new(Order::Tooltip, Id::unique("g")),
     ];
     let mut areas = Areas::default();
 
@@ -1483,14 +1578,14 @@ fn order_map_total_ordering() {
     let mut i = 0;
     for &[a, b] in layers.array_windows() {
         assert!(a.order <= b.order, "does not follow LayerId.order");
-        if areas.compare_order(a, b) != std::cmp::Ordering::Equal {
+        if areas.compare_order(a, b) != core::cmp::Ordering::Equal {
             i += 1;
         }
         equivalence_classes.push(i);
     }
     assert_eq!(layers.len(), equivalence_classes.len());
-    for (&l1, c1) in std::iter::zip(&layers, &equivalence_classes) {
-        for (&l2, c2) in std::iter::zip(&layers, &equivalence_classes) {
+    for (&l1, c1) in core::iter::zip(&layers, &equivalence_classes) {
+        for (&l2, c2) in core::iter::zip(&layers, &equivalence_classes) {
             assert_eq!(
                 c1.cmp(c2),
                 areas.compare_order(l1, l2),
@@ -1498,4 +1593,46 @@ fn order_map_total_ordering() {
             );
         }
     }
+}
+
+#[test]
+fn set_state_makes_layer_hit_testable() {
+    let ctx = crate::Context::default();
+    let layer_id = LayerId::new(Order::Foreground, Id::unique("layer"));
+    let rect = Rect::from_min_size(crate::pos2(10.0, 20.0), vec2(100.0, 50.0));
+    let outside = crate::pos2(200.0, 200.0);
+
+    let run_pass = |register: bool| {
+        let mut found = (None, None);
+        let output = ctx.run_ui(Default::default(), |ui| {
+            if register {
+                ui.memory_mut(|mem| {
+                    mem.areas_mut().set_state(
+                        layer_id,
+                        area::AreaState {
+                            pivot_pos: Some(rect.min),
+                            size: Some(rect.size()),
+                            ..Default::default()
+                        },
+                    );
+                });
+            }
+            found = (
+                ui.ctx().layer_id_at(rect.center()),
+                ui.ctx().layer_id_at(outside),
+            );
+        });
+        output.drop_without_applying_deltas();
+        found
+    };
+
+    let (inside, outside) = run_pass(true);
+    assert_eq!(inside, Some(layer_id), "found over its rect");
+    assert_ne!(outside, Some(layer_id), "not found outside of its rect");
+
+    let (inside, _) = run_pass(false);
+    assert_eq!(inside, Some(layer_id), "still found the pass after");
+
+    let (inside, _) = run_pass(false);
+    assert_ne!(inside, Some(layer_id), "gone once no longer registered");
 }

@@ -19,12 +19,25 @@ pub struct CCursor {
 }
 
 impl CCursor {
+    /// A cursor at the given character offset.
+    ///
+    /// NOTE: `index` is a *character* offset (i.e. counting [`char`]s), NOT a byte offset!
+    /// For instance, the cursor after `"ö"` is at `CCursor::new(1)`, even though `"ö".len() == 2`.
+    ///
+    /// To put the cursor after the last character of a string, use [`Self::end_of_str`].
     #[inline]
     pub fn new(index: impl Into<CharIndex>) -> Self {
         Self {
             index: index.into(),
             prefer_next_row: false,
         }
+    }
+
+    /// A cursor placed after the last character of `text`,
+    /// i.e. at `text.chars().count()`.
+    #[inline]
+    pub fn end_of_str(text: &str) -> Self {
+        Self::new(text.chars().count())
     }
 }
 
@@ -37,7 +50,7 @@ impl PartialEq for CCursor {
     }
 }
 
-impl std::ops::Add<usize> for CCursor {
+impl core::ops::Add<usize> for CCursor {
     type Output = Self;
 
     fn add(self, rhs: usize) -> Self::Output {
@@ -48,7 +61,7 @@ impl std::ops::Add<usize> for CCursor {
     }
 }
 
-impl std::ops::Add<CharIndex> for CCursor {
+impl core::ops::Add<CharIndex> for CCursor {
     type Output = Self;
 
     fn add(self, rhs: CharIndex) -> Self::Output {
@@ -59,7 +72,7 @@ impl std::ops::Add<CharIndex> for CCursor {
     }
 }
 
-impl std::ops::Sub<usize> for CCursor {
+impl core::ops::Sub<usize> for CCursor {
     type Output = Self;
 
     fn sub(self, rhs: usize) -> Self::Output {
@@ -70,7 +83,7 @@ impl std::ops::Sub<usize> for CCursor {
     }
 }
 
-impl std::ops::Sub<CharIndex> for CCursor {
+impl core::ops::Sub<CharIndex> for CCursor {
     type Output = Self;
 
     fn sub(self, rhs: CharIndex) -> Self::Output {
@@ -81,13 +94,13 @@ impl std::ops::Sub<CharIndex> for CCursor {
     }
 }
 
-impl std::ops::AddAssign<usize> for CCursor {
+impl core::ops::AddAssign<usize> for CCursor {
     fn add_assign(&mut self, rhs: usize) {
         self.index = self.index.saturating_add(rhs);
     }
 }
 
-impl std::ops::SubAssign<usize> for CCursor {
+impl core::ops::SubAssign<usize> for CCursor {
     fn sub_assign(&mut self, rhs: usize) {
         self.index = self.index.saturating_sub(rhs);
     }

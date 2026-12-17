@@ -55,10 +55,10 @@ impl TextureWrapModeExt for egui::TextureWrapMode {
 #[derive(Debug)]
 pub struct PainterError(String);
 
-impl std::error::Error for PainterError {}
+impl core::error::Error for PainterError {}
 
-impl std::fmt::Display for PainterError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for PainterError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "OpenGL: {}", self.0)
     }
 }
@@ -219,7 +219,7 @@ impl Painter {
             let a_tc_loc = gl.get_attrib_location(program, "a_tc").unwrap();
             let a_srgba_loc = gl.get_attrib_location(program, "a_srgba").unwrap();
 
-            let stride = std::mem::size_of::<Vertex>() as i32;
+            let stride = core::mem::size_of::<Vertex>() as i32;
             let buffer_infos = vec![
                 vao::BufferInfo {
                     location: a_pos_loc,
@@ -419,6 +419,19 @@ impl Painter {
                 Primitive::Mesh(mesh) => {
                     self.paint_mesh(mesh);
                 }
+                Primitive::Clear(rect) => {
+                    // `glClear` has no rect arg, so we need to use the clip_rect
+                    set_clip_rect(
+                        &self.gl,
+                        screen_size_px,
+                        pixels_per_point,
+                        clip_rect.intersect(*rect),
+                    );
+                    unsafe {
+                        self.gl.clear_color(0.0, 0.0, 0.0, 0.0);
+                        self.gl.clear(glow::COLOR_BUFFER_BIT);
+                    }
+                }
                 Primitive::Callback(callback) => {
                     if callback.rect.is_positive() {
                         profiling::scope!("callback");
@@ -522,15 +535,8 @@ impl Painter {
 
         match &delta.image {
             egui::ImageData::Color(image) => {
-                assert_eq!(
-                    image.width() * image.height(),
-                    image.pixels.len(),
-                    "Mismatch between texture size and texel count"
-                );
-
-                let data: &[u8] = bytemuck::cast_slice(image.pixels.as_ref());
-
-                self.upload_texture_srgb(delta.pos, image.size, delta.options, data);
+                let data: &[u8] = bytemuck::cast_slice(image.pixels());
+                self.upload_texture_srgb(delta.pos, image.resolution(), delta.options, data);
             }
         }
     }

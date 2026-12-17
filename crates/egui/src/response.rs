@@ -1,8 +1,9 @@
-use std::{any::Any, sync::Arc};
+use alloc::sync::Arc;
+use core::any::Any;
 
 use crate::{
-    Context, CursorIcon, Id, LayerId, PointerButton, Popup, PopupKind, Sense, Tooltip, Ui,
-    WidgetRect, WidgetText,
+    Context, CursorIcon, Id, LayerId, PointerButton, Popup, PopupKind, Sense, SetOpenCommand,
+    Tooltip, Ui, WidgetRect, WidgetText,
     emath::{Align, Pos2, Rect, Vec2},
     pass_state,
 };
@@ -77,7 +78,7 @@ pub struct Response {
 #[test]
 fn test_response_size() {
     assert_eq!(
-        std::mem::size_of::<Response>(),
+        core::mem::size_of::<Response>(),
         88,
         "Keep Response small, because we create them often, and we want to keep it lean and fast"
     );
@@ -147,11 +148,15 @@ bitflags::bitflags! {
 
         /// Should this container be closed?
         const CLOSE = 1<<12;
+
+        /// Was the widget visible?
+        /// If `false`, it is not exposed to accessibility.
+        const VISIBLE = 1<<13;
     }
 }
 
 impl Response {
-    /// The [`Id`] of the parent [`crate::Ui`] that hosts this widget.
+    /// The [`crate::Ui::unique_id`] of the parent [`crate::Ui`] that hosts this widget.
     ///
     /// Looks up the [`WidgetRect`] from the current (or previous) pass.
     pub fn parent_id(&self) -> Id {
@@ -205,7 +210,8 @@ impl Response {
     /// Note that the widget must be sensing clicks with [`Sense::click`].
     /// [`crate::Button`] senses clicks; [`crate::Label`] does not (unless you call [`crate::Label::sense`]).
     ///
-    /// This also returns true if the widget was pressed-and-held on a touch screen.
+    /// This also returns true if the widget was pressed-and-held on a touch screen,
+    /// or Control-clicked on Mac.
     #[inline]
     pub fn secondary_clicked(&self) -> bool {
         self.flags.contains(Flags::LONG_TOUCHED) || self.clicked_by(PointerButton::Secondary)
@@ -305,6 +311,15 @@ impl Response {
         self.flags.contains(Flags::ENABLED)
     }
 
+    /// Was the widget visible?
+    /// If `false`, it is not exposed to accessibility.
+    ///
+    /// See also [`Ui::is_visible`].
+    #[inline(always)]
+    pub fn visible(&self) -> bool {
+        self.flags.contains(Flags::VISIBLE)
+    }
+
     /// The pointer is hovering above this widget or the widget was clicked/tapped this frame.
     ///
     /// In contrast to [`Self::contains_pointer`], this will be `false` whenever some other widget is being dragged.
@@ -333,6 +348,49 @@ impl Response {
         self.flags.contains(Flags::CONTAINS_POINTER)
     }
 
+    /// Does this widget or any widget inside of it contain the pointer?
+    ///
+    /// This is meant for responses of containers, e.g. from [`Ui::response`] or [`Ui::scope`]:
+    /// [`Self::contains_pointer`] is `false` when a child widget is covering the pointer,
+    /// while this returns `true`.
+    ///
+    /// Will return `false` if some other area is covering this layer.
+    ///
+    /// This calls [`Context::rect_contains_pointer`] with [`Self::interact_rect`].
+    pub fn container_contains_pointer(&self) -> bool {
+        self.ctx
+            .rect_contains_pointer(self.layer_id, self.interact_rect)
+    }
+
+    /// Is this widget or any widget inside of it hovered?
+    ///
+    /// Like [`Self::container_contains_pointer`], but also `false` if anything is being dragged.
+    ///
+    /// See also [`Self::hovered`].
+    pub fn container_hovered(&self) -> bool {
+        self.ctx.dragged_id().is_none() && self.container_contains_pointer()
+    }
+
+    /// Was this widget or any widget inside of it clicked with the primary button?
+    ///
+    /// This is meant for responses of containers, e.g. from [`Ui::response`] or [`Ui::scope`].
+    /// Unlike [`Self::clicked`], this is `true` even if the click landed on a child widget.
+    ///
+    /// See also [`Self::container_contains_pointer`].
+    pub fn container_clicked(&self) -> bool {
+        self.container_contains_pointer() && self.ctx.input(|i| i.pointer.primary_clicked())
+    }
+
+    /// Was this widget or any widget inside of it clicked with the secondary button?
+    ///
+    /// This is meant for responses of containers, e.g. from [`Ui::response`] or [`Ui::scope`].
+    /// Unlike [`Self::secondary_clicked`], this is `true` even if the click landed on a child widget.
+    ///
+    /// See also [`Self::container_contains_pointer`].
+    pub fn container_secondary_clicked(&self) -> bool {
+        self.container_contains_pointer() && self.ctx.input(|i| i.pointer.secondary_clicked())
+    }
+
     /// The widget is highlighted via a call to [`Self::highlight`] or [`Context::highlight_widget`].
     #[doc(hidden)]
     #[inline(always)]
@@ -352,6 +410,28 @@ impl Response {
     /// True if this widget has keyboard focus this frame, but didn't last frame.
     pub fn gained_focus(&self) -> bool {
         self.ctx.memory(|mem| mem.gained_focus(self.id))
+    }
+
+    /// How the keyboard focus got to this widget.
+    ///
+    /// Returns `None` if this widget doesn't have the focus.
+    ///
+    /// This is [`crate::FocusDirection::Next`] after Tab and [`crate::FocusDirection::Previous`]
+    /// after Shift-Tab.
+    ///
+    /// It is [`crate::FocusDirection::None`] if the widget got the focus without a direction,
+    /// such as by a click or [`Self::request_focus`].
+    ///
+    /// Use it together with [`Self::gained_focus`] in a widget that has focusable parts of its
+    /// own. It tells you whether to start at the first or the last part.
+    pub fn focused_via(&self) -> Option<crate::FocusDirection> {
+        self.ctx.memory(|mem| {
+            if mem.has_focus(self.id) {
+                mem.focused_via()
+            } else {
+                None
+            }
+        })
     }
 
     /// The widget had keyboard focus and lost it,
@@ -538,7 +618,14 @@ impl Response {
         }
     }
 
-    /// Where the pointer (mouse/touch) were when this widget was clicked or dragged.
+    /// The latest position of the pointer (mouse/touch) during an interaction with this widget.
+    ///
+    /// This follows the pointer as it moves during a drag; it is not necessarily where the
+    /// click or drag started. For the global origin of an ongoing click or drag, use
+    /// [`crate::PointerState::press_origin`] instead.
+    ///
+    /// Unlike [`crate::PointerState::hover_pos`], this also returns the position of a touch
+    /// when it is released.
     ///
     /// `None` if the widget is not being interacted with.
     #[inline]
@@ -707,6 +794,8 @@ impl Response {
     /// Like `on_hover_text`, but show the text next to cursor.
     #[doc(alias = "tooltip")]
     pub fn on_hover_text_at_pointer(self, text: impl Into<WidgetText>) -> Self {
+        let text = text.into();
+        self.describe_for_accessibility(text.text());
         self.on_hover_ui_at_pointer(|ui| {
             // Prevent `Area` auto-sizing from shrinking tooltips with dynamic content.
             // See https://github.com/emilk/egui/issues/5167
@@ -724,6 +813,8 @@ impl Response {
     /// If you call this multiple times the tooltips will stack underneath the previous ones.
     #[doc(alias = "tooltip")]
     pub fn on_hover_text(self, text: impl Into<WidgetText>) -> Self {
+        let text = text.into();
+        self.describe_for_accessibility(text.text());
         self.on_hover_ui(|ui| {
             // Prevent `Area` auto-sizing from shrinking tooltips with dynamic content.
             // See https://github.com/emilk/egui/issues/5167
@@ -731,6 +822,27 @@ impl Response {
 
             ui.add(crate::widgets::Label::new(text));
         })
+    }
+
+    /// Use the tooltip text as the accessible description of the widget,
+    /// and as its name if it has none (e.g. an icon-only button).
+    fn describe_for_accessibility(&self, text: &str) {
+        // Only widgets that already have a node; don't invent nodes for hover-only rects.
+        if self.ctx.has_accesskit_node(self.id) {
+            self.ctx.accesskit_node_builder(self.id, |node| {
+                if node.description().is_none() {
+                    node.set_description(text);
+                }
+                // A `Label` is named by its value, and a widget named by
+                // `labelled_by` already has a name, so leave those be.
+                if node.role() != accesskit::Role::Label
+                    && node.labelled_by().is_empty()
+                    && node.label().is_none_or(str::is_empty)
+                {
+                    node.set_label(text);
+                }
+            });
+        }
     }
 
     /// Highlight this widget, to make it look like it is hovered, even if it isn't.
@@ -813,6 +925,7 @@ impl Response {
                 interact_rect: self.interact_rect,
                 sense: self.sense | sense,
                 enabled: self.enabled(),
+                visible: self.flags.contains(Flags::VISIBLE),
             },
             true,
             Default::default(),
@@ -927,38 +1040,15 @@ impl Response {
         builder: &mut accesskit::Node,
         info: crate::WidgetInfo,
     ) {
-        use crate::WidgetType;
         use accesskit::{Role, Toggled};
 
         self.fill_accesskit_node_common(builder);
-        builder.set_role(match info.typ {
-            WidgetType::Label => Role::Label,
-            WidgetType::Link => Role::Link,
-            WidgetType::TextEdit => Role::TextInput,
-            WidgetType::Button | WidgetType::CollapsingHeader | WidgetType::SelectableLabel => {
-                Role::Button
-            }
-            WidgetType::Image => Role::Image,
-            WidgetType::Checkbox => Role::CheckBox,
-            WidgetType::RadioButton => Role::RadioButton,
-            WidgetType::RadioGroup => Role::RadioGroup,
-            WidgetType::ComboBox => Role::ComboBox,
-            WidgetType::Slider => Role::Slider,
-            WidgetType::DragValue => Role::SpinButton,
-            WidgetType::ColorButton => Role::ColorWell,
-            WidgetType::Panel => Role::Pane,
-            WidgetType::ProgressIndicator => Role::ProgressIndicator,
-            WidgetType::Window => Role::Window,
-
-            WidgetType::ResizeHandle => Role::Splitter,
-            WidgetType::ScrollBar => Role::ScrollBar,
-
-            WidgetType::Other => Role::Unknown,
-        });
+        builder.set_role(info.role);
         if !info.enabled {
             builder.set_disabled();
         }
-        if let Some(label) = info.label {
+        // An empty label would take precedence over `labelled_by`, so leave it unset.
+        if let Some(label) = info.label.filter(|label| !label.is_empty()) {
             if matches!(builder.role(), Role::Label) {
                 builder.set_value(label);
             } else {
@@ -977,7 +1067,7 @@ impl Response {
             } else {
                 Toggled::False
             });
-        } else if matches!(info.typ, WidgetType::Checkbox) {
+        } else if matches!(info.role, Role::CheckBox) {
             // Indeterminate state
             builder.set_toggled(Toggled::Mixed);
         }
@@ -987,6 +1077,9 @@ impl Response {
     }
 
     /// Associate a label with a control for accessibility.
+    ///
+    /// The label becomes the accessible name of the widget, replacing any name the widget
+    /// gave itself (e.g. a [`crate::DragValue`] named after its prefix or suffix).
     ///
     /// # Example
     ///
@@ -1001,9 +1094,31 @@ impl Response {
     /// ```
     pub fn labelled_by(self, id: Id) -> Self {
         self.ctx.accesskit_node_builder(self.id, |builder| {
+            // A screen reader reads the widget's own label over `labelled_by`,
+            // so clear it to let the label win.
+            builder.clear_label();
             builder.push_labelled_by(id.accesskit_id());
         });
 
+        self
+    }
+
+    /// Name the widget in the accessibility tree when nothing visible names it,
+    /// e.g. an icon-only button or a text field without a label next to it.
+    ///
+    /// Prefer [`Self::labelled_by`] when a visible label sits next to the widget.
+    ///
+    /// ```
+    /// # egui::__run_test_ui(|ui| {
+    /// # let mut text = String::new();
+    /// ui.text_edit_singleline(&mut text).accessible_name("Search");
+    /// # });
+    /// ```
+    pub fn accessible_name(self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        self.ctx.accesskit_node_builder(self.id, |builder| {
+            builder.set_label(name);
+        });
         self
     }
 
@@ -1033,6 +1148,45 @@ impl Response {
     /// See [`Self::context_menu`].
     pub fn context_menu_opened(&self) -> bool {
         Popup::context_menu(self).is_open()
+    }
+
+    /// Show a context menu on secondary clicks anywhere within this widget,
+    /// even if the click landed on a child widget that senses clicks.
+    ///
+    /// This is meant for responses of containers, e.g. from [`Ui::response`] or [`Ui::scope`].
+    /// Unlike [`Self::context_menu`], the container does not need to sense clicks itself.
+    ///
+    /// ```
+    /// # egui::__run_test_ui(|ui| {
+    /// let response = ui.horizontal(|ui| {
+    ///     ui.label("Right-click me…");
+    ///     let _ = ui.button("…or me!");
+    /// }).response;
+    /// response.container_context_menu(|ui| {
+    ///     if ui.button("Close the menu").clicked() {
+    ///         ui.close();
+    ///     }
+    /// });
+    /// # });
+    /// ```
+    ///
+    /// See also [`Self::container_secondary_clicked`].
+    pub fn container_context_menu(
+        &self,
+        add_contents: impl FnOnce(&mut Ui),
+    ) -> Option<InnerResponse<()>> {
+        Popup::menu(self)
+            .open_memory(if self.container_secondary_clicked() {
+                Some(SetOpenCommand::Bool(true))
+            } else if self.container_clicked() {
+                // Explicitly close the menu if the container was clicked,
+                // otherwise the context menu would stay open when clicking elsewhere in the container.
+                Some(SetOpenCommand::Bool(false))
+            } else {
+                None
+            })
+            .at_pointer_fixed()
+            .show(add_contents)
     }
 
     /// Draw a debug rectangle over the response displaying the response's id and whether it is
@@ -1112,7 +1266,7 @@ impl Response {
 /// ```
 ///
 /// Now `draw_vec2(ui, foo).hovered` is true if either [`DragValue`](crate::DragValue) were hovered.
-impl std::ops::BitOr for Response {
+impl core::ops::BitOr for Response {
     type Output = Self;
 
     fn bitor(self, rhs: Self) -> Self {
@@ -1133,7 +1287,7 @@ impl std::ops::BitOr for Response {
 /// if response.hovered() { ui.label("You hovered at least one of the widgets"); }
 /// # });
 /// ```
-impl std::ops::BitOrAssign for Response {
+impl core::ops::BitOrAssign for Response {
     fn bitor_assign(&mut self, rhs: Self) {
         *self = self.union(rhs);
     }

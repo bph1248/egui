@@ -41,7 +41,7 @@ impl Default for MiscDemoWindow {
 
             dummy_bool: false,
             dummy_usize: 0,
-            checklist: std::array::from_fn(|i| i == 0),
+            checklist: core::array::from_fn(|i| i == 0),
         }
     }
 }
@@ -85,6 +85,15 @@ impl View for MiscDemoWindow {
             .default_open(false)
             .show(ui, |ui| {
                 text_layout_demo(ui);
+                ui.vertical_centered(|ui| {
+                    ui.add(crate::egui_github_link_file_line!());
+                });
+            });
+
+        CollapsingHeader::new("System font fallback")
+            .default_open(false)
+            .show(ui, |ui| {
+                system_font_fallback_demo(ui);
                 ui.vertical_centered(|ui| {
                     ui.add(crate::egui_github_link_file_line!());
                 });
@@ -184,12 +193,12 @@ impl View for MiscDemoWindow {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label("You can pretty easily paint your own small icons:");
-                    use std::f32::consts::TAU;
+                    use core::f32::consts::TAU;
                     let size = Vec2::splat(16.0);
                     let (response, painter) = ui.allocate_painter(size, Sense::hover());
                     let rect = response.rect;
                     let c = rect.center();
-                    let r = rect.width() / 2.0 - 1.0;
+                    let r = rect.width() * 0.5 - 1.0;
                     let color = Color32::from_gray(128);
                     let stroke = Stroke::new(1.0, color);
                     painter.circle_stroke(c, r, stroke);
@@ -237,7 +246,7 @@ fn label_ui(ui: &mut egui::Ui) {
             let _ = ui.small_button("this button");
             ui.label(".");
 
-            ui.label("The default font supports all latin and cyrillic characters (ИÅđ…), common math symbols (∫√∞²⅓…), and many emojis (💓🌟🖩…).")
+            ui.label("The default font supports all latin and cyrillic characters (ИÅđ…), common math symbols (∫√∞²⅓…), and many emojis (💓🌟📐…).")
                 .on_hover_text("There is currently no support for right-to-left languages.");
             ui.label("See the 🔤 Font Book for more!");
 
@@ -264,7 +273,7 @@ pub struct Widgets {
 impl Default for Widgets {
     fn default() -> Self {
         Self {
-            angle: std::f32::consts::TAU / 3.0,
+            angle: core::f32::consts::TAU / 3.0,
             password: "hunter2".to_owned(),
         }
     }
@@ -282,7 +291,7 @@ impl Widgets {
         ui.horizontal(|ui| {
             ui.label("An angle:");
             ui.drag_angle(angle);
-            ui.label(format!("≈ {:.3}τ", *angle / std::f32::consts::TAU))
+            ui.label(format!("≈ {:.3}τ", *angle / core::f32::consts::TAU))
                 .on_hover_text("Each τ represents one turn (τ = 2π)");
         })
         .response
@@ -421,7 +430,7 @@ impl Repaint {
             ctx.request_repaint();
         }
         if self.repaint_after_delay {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(self.delay));
+            ctx.request_repaint_after(core::time::Duration::from_secs_f64(self.delay));
         }
     }
 }
@@ -563,16 +572,18 @@ impl CustomCollapsingHeader {
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         ui.label("Example of a collapsing header with custom header:");
 
-        let id = ui.make_persistent_id("my_collapsing_header");
-        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
-            .show_header(ui, |ui| {
+        egui::CollapsingHeader::custom(
+            ui,
+            "my_collapsing_header",
+            |ui| {
                 ui.toggle_value(&mut self.selected, "Click to select/unselect");
                 ui.radio_value(&mut self.radio_value, false, "");
                 ui.radio_value(&mut self.radio_value, true, "");
-            })
-            .body(|ui| {
+            },
+            |ui| {
                 ui.label("The body is always custom");
-            });
+            },
+        );
 
         CollapsingHeader::new("Normal collapsing header for comparison").show(ui, |ui| {
             ui.label("Nothing exciting here");
@@ -623,7 +634,7 @@ impl Tree {
             return Action::Delete;
         }
 
-        self.0 = std::mem::take(self)
+        self.0 = core::mem::take(self)
             .0
             .into_iter()
             .enumerate()
@@ -677,7 +688,7 @@ fn ui_stack_demo(ui: &mut Ui) {
                     for node in stack.iter() {
                         body.row(18.0, |mut row| {
                             row.col(|ui| {
-                                let response = ui.label(format!("{:?}", node.id));
+                                let response = ui.label(format!("{:?}", node.unique_id));
 
                                 if response.hovered() {
                                     ui.debug_painter().debug_rect(
@@ -709,6 +720,33 @@ fn ui_stack_demo(ui: &mut Ui) {
 }
 
 // ----------------------------------------------------------------------------
+
+/// Text in scripts that egui's default fonts lack.
+///
+/// On native, eframe looks for these glyphs among the system fonts.
+/// On web, the browser draws them.
+fn system_font_fallback_demo(ui: &mut Ui) {
+    ui.label("Some non-latin chars to test font fallback:");
+    egui::Grid::new("system_font_fallback")
+        .num_columns(2)
+        .show(ui, |ui| {
+            for (language, sample) in [
+                ("Arabic", "مرحبا"),
+                ("Chinese (simplified)", "这些字体还能显示吗？"),
+                ("Chinese (traditional)", "這些字體還能顯示嗎？"),
+                ("Devanagari", "नमस्ते"),
+                ("Emoji", "🦀 🚀 ✨ 🎞️"),
+                ("Hebrew", "שלום"),
+                ("Japanese", "ひらがな、カタカナ、漢字"),
+                ("Korean", "안녕하세요"),
+                ("Thai", "สวัสดี"),
+            ] {
+                ui.label(language);
+                ui.label(sample);
+                ui.end_row();
+            }
+        });
+}
 
 fn text_layout_demo(ui: &mut Ui) {
     use egui::text::LayoutJob;
@@ -897,7 +935,7 @@ impl Default for TextRotation {
 
 impl TextRotation {
     pub fn ui(&mut self, ui: &mut Ui) {
-        ui.add(Slider::new(&mut self.angle, 0.0..=2.0 * std::f32::consts::PI).text("angle"));
+        ui.add(Slider::new(&mut self.angle, 0.0..=2.0 * core::f32::consts::PI).text("angle"));
 
         let default_color = if ui.visuals().dark_mode {
             Color32::LIGHT_GRAY
@@ -929,7 +967,7 @@ impl TextRotation {
             let (response, painter) = ui.allocate_painter(self.size, Sense::empty());
             let rect = response.rect;
 
-            let start_pos = self.size / 2.0;
+            let start_pos = self.size * 0.5;
 
             let s = ui.ctx().fonts_mut(|f| {
                 let mut t = egui::Shape::text(

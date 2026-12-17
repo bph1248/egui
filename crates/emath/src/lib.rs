@@ -20,8 +20,11 @@
 //!
 
 #![expect(clippy::float_cmp)]
+#![warn(clippy::std_instead_of_alloc)]
 
-use std::ops::{Add, Div, Mul, RangeInclusive, Sub};
+extern crate alloc;
+
+use core::ops::{Add, Div, Mul, RangeInclusive, Sub};
 
 // ----------------------------------------------------------------------------
 
@@ -202,9 +205,42 @@ where
 }
 
 /// Round a value to the given number of decimal places.
+///
+/// Requesting 1074 or more decimal places returns `value` unchanged, since that is
+/// enough decimal places to represent every finite `f64` exactly.
 pub fn round_to_decimals(value: f64, decimal_places: usize) -> f64 {
+    if decimal_places >= 1074 {
+        // The smallest positive f64 is 2^-1074, so more precision cannot change it
+        // or any other f64. This also avoids overflowing the formatter precision.
+        return value;
+    }
+
     // This is a stupid way of doing this, but stupid works.
     format!("{value:.decimal_places$}").parse().unwrap_or(value)
+}
+
+#[test]
+fn test_round_to_decimals_with_large_precision() {
+    let values = [
+        0.0,
+        -0.0,
+        1.23456789,
+        f64::from_bits(1), // Smallest positive subnormal.
+        f64::MIN,
+        f64::MAX,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ];
+
+    for value in values {
+        for decimal_places in [1074, usize::MAX] {
+            assert_eq!(
+                round_to_decimals(value, decimal_places).to_bits(),
+                value.to_bits(),
+                "value: {value}, decimal_places: {decimal_places}"
+            );
+        }
+    }
 }
 
 pub fn format_with_minimum_decimals(value: f64, decimals: usize) -> String {
@@ -269,7 +305,7 @@ fn test_format() {
     assert_eq!(format_with_minimum_decimals(3.14, 2), "3.14");
     assert_eq!(format_with_minimum_decimals(3.14, 3), "3.140");
     assert_eq!(
-        format_with_minimum_decimals(std::f64::consts::PI, 2),
+        format_with_minimum_decimals(core::f64::consts::PI, 2),
         "3.14159"
     );
 }
@@ -365,7 +401,7 @@ impl_num_ext!(Pos2);
 
 /// Wrap angle to `[-PI, PI]` range.
 pub fn normalized_angle(mut angle: f32) -> f32 {
-    use std::f32::consts::{PI, TAU};
+    use core::f32::consts::{PI, TAU};
     angle %= TAU;
     if angle > PI {
         angle -= TAU;
@@ -385,7 +421,7 @@ fn test_normalized_angle() {
         };
     }
 
-    use std::f32::consts::TAU;
+    use core::f32::consts::TAU;
     almost_eq!(normalized_angle(-3.0 * TAU), 0.0);
     almost_eq!(normalized_angle(-2.3 * TAU), -0.3 * TAU);
     almost_eq!(normalized_angle(-TAU), 0.0);

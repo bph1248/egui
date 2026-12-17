@@ -1,8 +1,9 @@
-use std::{fmt::Debug, sync::Arc};
+use alloc::sync::Arc;
+use core::fmt::Debug;
 
 use emath::GuiRounding as _;
 
-use super::{Color32, ColorMode, Pos2, Rect, emath};
+use super::{Color32, ColorMode, Pos2, Rect};
 
 /// Describes the width and color of a line.
 ///
@@ -33,6 +34,17 @@ impl Stroke {
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.width <= 0.0 || self.color == Color32::TRANSPARENT
+    }
+
+    /// Interpolate the width (linearly) and the color (in gamma space) towards `other`.
+    ///
+    /// `t = 0` gives `self`, and `t = 1` gives `other`.
+    #[inline]
+    pub fn lerp(self, other: Self, t: f32) -> Self {
+        Self {
+            width: emath::lerp(self.width..=other.width, t),
+            color: self.color.lerp_to_gamma(other.color, t),
+        }
     }
 
     /// For vertical or horizontal lines:
@@ -86,9 +98,9 @@ where
     }
 }
 
-impl std::hash::Hash for Stroke {
+impl core::hash::Hash for Stroke {
     #[inline(always)]
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
         let Self { width, color } = *self;
         emath::OrderedFloat(width).hash(state);
         color.hash(state);

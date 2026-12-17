@@ -65,8 +65,6 @@ pub enum WgpuError {
 }
 
 /// Runtime-mutable subset of [`WgpuConfiguration`].
-///
-/// Edit any field to have the surface reconfigured on the next paint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SurfaceConfig {
     /// Present mode used for the primary surface.
@@ -129,11 +127,6 @@ pub struct RenderState {
 
     /// Egui renderer responsible for drawing the UI.
     pub renderer: Arc<RwLock<Renderer>>,
-
-    /// Runtime-mutable subset of the wgpu configuration.
-    ///
-    /// Update this to have the surface reconfigured on the next paint.
-    pub surface_config: SurfaceConfig,
 }
 
 async fn request_adapter(
@@ -291,7 +284,6 @@ impl RenderState {
             queue,
             target_format,
             renderer: Arc::new(RwLock::new(renderer)),
-            surface_config: config.surface,
         })
     }
 }
@@ -311,6 +303,7 @@ fn describe_adapters(adapters: &[wgpu::Adapter]) -> String {
 }
 
 /// Specifies which action should be taken as consequence of a surface error.
+#[derive(Clone, Copy)]
 pub enum SurfaceErrorAction {
     /// Do nothing and skip the current frame.
     SkipFrame,
@@ -333,13 +326,36 @@ pub enum SurfaceErrorAction {
 #[derive(Clone)]
 pub struct WgpuConfiguration {
     /// Runtime-mutable configuration for the surface (present mode, frame latency).
-    ///
-    /// These are the fields exposed via [`RenderState::surface_config`] for live
-    /// reconfiguration at runtime.
     pub surface: SurfaceConfig,
 
     /// How to create the wgpu adapter & device
     pub wgpu_setup: WgpuSetup,
+
+    /// On Windows, present egui above the child windows of its windows.
+    ///
+    /// A child window, such as a web view, normally covers everything egui paints. With this,
+    /// egui presents into a `DirectComposition` visual above the child windows instead. egui
+    /// then paints over them, and they show through where egui clears its surface, e.g. under
+    /// an `egui::EmbeddedView` below egui's surface.
+    ///
+    /// The surface keeps its alpha from the start, as in a transparent window, since DX12
+    /// can't change the alpha mode of a surface once it is configured.
+    ///
+    /// The surface needs wgpu's DX12 backend, so with [`WgpuSetup::CreateNew`], egui picks a
+    /// DX12 adapter. If egui can't present above the child windows, it logs a warning and
+    /// presents as usual.
+    ///
+    /// Only exists with the `windows-present-above-child-windows` feature.
+    /// Does nothing on other platforms. Off by default.
+    ///
+    /// This will be removed once egui updates to a wgpu release including
+    /// <https://github.com/gfx-rs/wgpu/pull/11392>.
+    //
+    // TODO(gfx-rs/wgpu#11392): Revert this commit once we are on a wgpu with
+    // `Dx12SwapchainKind::DxgiFromTopmostVisual`, which does the same thing.
+    #[doc(hidden)]
+    #[cfg(feature = "windows-present-above-child-windows")]
+    pub present_above_child_windows: bool,
 
     /// Callback for surface status changes.
     ///
@@ -352,23 +368,37 @@ pub struct WgpuConfiguration {
         Arc<dyn Fn(&wgpu::CurrentSurfaceTexture) -> SurfaceErrorAction + Send + Sync>,
 }
 
-#[test]
-fn wgpu_config_impl_send_sync() {
-    fn assert_send_sync<T: Send + Sync>() {}
+// Compile-time check that `WgpuConfiguration` is `Send + Sync`.
+// Deliberately not a `#[test]`: tests never run on wasm, but `cargo check` does.
+// On wasm this only holds with `fragile-send-sync-non-atomic-wasm` and without threads;
+// look at the feature flag for an explanation.
+#[cfg(any(
+    not(target_arch = "wasm32"),
+    all(
+        feature = "fragile-send-sync-non-atomic-wasm",
+        not(target_feature = "atomics")
+    ),
+))]
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<WgpuConfiguration>();
-}
+};
 
-impl std::fmt::Debug for WgpuConfiguration {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for WgpuConfiguration {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let Self {
             surface,
             wgpu_setup,
+            #[cfg(feature = "windows-present-above-child-windows")]
+            present_above_child_windows,
             on_surface_status: _,
         } = self;
-        f.debug_struct("WgpuConfiguration")
-            .field("surface", &surface)
-            .field("wgpu_setup", &wgpu_setup)
-            .finish_non_exhaustive()
+        let mut f = f.debug_struct("WgpuConfiguration");
+        f.field("surface", &surface)
+            .field("wgpu_setup", &wgpu_setup);
+        #[cfg(feature = "windows-present-above-child-windows")]
+        f.field("present_above_child_windows", &present_above_child_windows);
+        f.finish_non_exhaustive()
     }
 }
 
@@ -388,6 +418,8 @@ impl Default for WgpuConfiguration {
             // No display handle available at this point — callers should replace this with
             // `WgpuSetup::from_display_handle(...)` before creating the instance if one is available.
             wgpu_setup: WgpuSetup::without_display_handle(),
+            #[cfg(feature = "windows-present-above-child-windows")]
+            present_above_child_windows: false,
             on_surface_status: Arc::new(|status| match status {
                 wgpu::CurrentSurfaceTexture::Outdated => {
                     // The compositor changed the surface (resize, scale, output, …). wgpu
@@ -486,7 +518,7 @@ pub fn adapter_info_summary(info: &wgpu::AdapterInfo) -> String {
     // > name: "Apple M1 Pro", device_type: IntegratedGpu, backend: Metal, driver: "", driver_info: ""
     // > name: "ANGLE (Apple, Apple M1 Pro, OpenGL 4.1)", device_type: IntegratedGpu, backend: Gl, driver: "", driver_info: ""
 
-    use std::fmt::Write as _;
+    use core::fmt::Write as _;
 
     let mut summary = format!("backend: {backend:?}, device_type: {device_type:?}");
 

@@ -7,6 +7,67 @@ This file is updated upon each release.
 Changes since the last release can be found at <https://github.com/emilk/egui/compare/latest...HEAD> or by running the `scripts/generate_changelog.py` script.
 
 
+## 0.38.1 - 2026-12-14
+Nothing new
+
+
+## 0.38.0 - 2026-12-01
+### ⭐ Added
+* Add `egui::EmbeddedView` for easier integration of OS widgets [#8854](https://github.com/emilk/egui/pull/8854) by [@lucasmerlin](https://github.com/lucasmerlin)
+* Feature: Add eframe::try_get_value for fallible persistence loading [#8915](https://github.com/emilk/egui/pull/8915) by [@simzy39](https://github.com/simzy39)
+* Add `ViewportInfo::monitor_refresh_rate` [#8950](https://github.com/emilk/egui/pull/8950) by [@emilk](https://github.com/emilk)
+
+### 🔧 Changed
+* Derive `Copy` for more small plain-data types [#8869](https://github.com/emilk/egui/pull/8869) by [@emilk](https://github.com/emilk)
+
+### 🐛 Fixed
+* IOS: size the wgpu surface from outer_size, like the egui layout [#8840](https://github.com/emilk/egui/pull/8840) by [@Iito](https://github.com/Iito)
+* Fix eframe web not saving on tab close [#8859](https://github.com/emilk/egui/pull/8859) by [@emilk](https://github.com/emilk)
+* Fix panic when using immediate viewports [#8832](https://github.com/emilk/egui/pull/8832) by [@anefzaoui](https://github.com/anefzaoui)
+* Fix `ViewportCommand::Screenshot` never completing for immediate viewports (eframe, wgpu) [#8743](https://github.com/emilk/egui/pull/8743) by [@physwkim](https://github.com/physwkim)
+* Fix continuous repaint on Wayland while a textedit is focused [#8906](https://github.com/emilk/egui/pull/8906) by [@lucasmerlin](https://github.com/lucasmerlin)
+* Prevent Ctrl+A selection from breaking canvas drag on web [#8891](https://github.com/emilk/egui/pull/8891) by [@PrethamMuthappa](https://github.com/PrethamMuthappa)
+* Fix stuttering touchpad flick-scrolling on Windows [#8938](https://github.com/emilk/egui/pull/8938) by [@StrongTheDev](https://github.com/StrongTheDev)
+* Fix `transparent` child viewports with `wgpu` [#8963](https://github.com/emilk/egui/pull/8963) by [@rustbasic](https://github.com/rustbasic)
+
+### 🚀 Performance
+* Egui-winit: Don't repaint when the window is moved [#8947](https://github.com/emilk/egui/pull/8947) by [@thainduy](https://github.com/thainduy)
+
+
+## 0.37.0 - 2026-10-15
+### ⭐ Added
+* Add `system_fonts` feature (on by default) for rendering any glyph and colored emoji using the fonts installed on the system. Enable it if you use `default-features = false` [#8512](https://github.com/emilk/egui/pull/8512) by [@emilk](https://github.com/emilk)
+* Add option to turn off the default clipboard keyboard shortcuts in egui-winit and eframe [#5615](https://github.com/emilk/egui/pull/5615) by [@YgorSouza](https://github.com/YgorSouza)
+* Add `Frame::set_traffic_lights_position` for macOS custom title bars [#8494](https://github.com/emilk/egui/pull/8494) by [@martenbjork-rerun](https://github.com/martenbjork-rerun)
+
+### 🔧 Changed
+* Fall back to a compatibility-profile OpenGL context [#8655](https://github.com/emilk/egui/pull/8655) by [@crmne](https://github.com/crmne)
+* Deliver raw mouse motion to the viewport under the pointer, even if unfocused [#8405](https://github.com/emilk/egui/pull/8405) by [@Le-Syl21](https://github.com/Le-Syl21)
+* Don't switch the GL context twice per frame on Windows with one viewport [#8461](https://github.com/emilk/egui/pull/8461) by [@Platon7788](https://github.com/Platon7788)
+* Support the X11/Wayland PRIMARY selection [#8428](https://github.com/emilk/egui/pull/8428) by [@hallyhaa](https://github.com/hallyhaa)
+* Make `DroppedFile::web_file` (and its `web-sys` dependency) opt-in [#8669](https://github.com/emilk/egui/pull/8669) by [@DouglasDwyer](https://github.com/DouglasDwyer)
+* Make clipboard feature optional [#8392](https://github.com/emilk/egui/pull/8392) by [@eaglesemanation](https://github.com/eaglesemanation)
+* Keep running on Wayland when frame callbacks stop [#8631](https://github.com/emilk/egui/pull/8631) by [@crmne](https://github.com/crmne)
+
+### 🐛 Fixed
+* Fix eframe web text agent being visible [#8550](https://github.com/emilk/egui/pull/8550) by [@lucasmerlin](https://github.com/lucasmerlin)
+* Use `arboard` if `smithay` does not find text in the clipboard [#8624](https://github.com/emilk/egui/pull/8624) by [@grtlr](https://github.com/grtlr)
+* Use the activation token from the environment on window creation [#8406](https://github.com/emilk/egui/pull/8406) by [@Le-Syl21](https://github.com/Le-Syl21)
+* Fix: Refresh Windows title bar after theme changes [#8402](https://github.com/emilk/egui/pull/8402) by [@rustbasic](https://github.com/rustbasic)
+* Save window settings only from the root viewport [#8661](https://github.com/emilk/egui/pull/8661) by [@rustbasic](https://github.com/rustbasic)
+* Preserve transparent viewport windows on Windows [#8616](https://github.com/emilk/egui/pull/8616) by [@rustbasic](https://github.com/rustbasic)
+* Fix `Frame::set_wgpu_surface_config` being ignored [#8442](https://github.com/emilk/egui/pull/8442) by [@chicoferreira](https://github.com/chicoferreira)
+* Improve window restoration logic [#8687](https://github.com/emilk/egui/pull/8687) by [@lucasmerlin](https://github.com/lucasmerlin)
+* Fix premultiplied alpha when copying images to the clipboard [#8715](https://github.com/emilk/egui/pull/8715) by [@emilk](https://github.com/emilk)
+
+
+## 0.36.2 - 2026-09-08
+* Don't busy-loop a CPU core while waiting for a redraw [#8398](https://github.com/emilk/egui/pull/8398) by [@42Pupusas](https://github.com/42Pupusas)
+* Hide drop shadow window decoration when in fullscreen mode [#8449](https://github.com/emilk/egui/pull/8449) by [@tarolling](https://github.com/tarolling)
+* Fix transparent child viewports on `Windows` with `glow` [#8423](https://github.com/emilk/egui/pull/8423) by [@rustbasic](https://github.com/rustbasic)
+* Apply ViewportBuilder::with_monitor on the glow backend [#8302](https://github.com/emilk/egui/pull/8302) by [@Le-Syl21](https://github.com/Le-Syl21)
+
+
 ## 0.36.1 - 2026-08-07
 Nothing new
 

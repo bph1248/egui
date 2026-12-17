@@ -152,8 +152,9 @@ fn test_scroll_down() {
     let mut harness = test_scroll_harness();
 
     let button = harness.get_by_label("Hidden Button");
-    button.scroll_down();
-    button.scroll_down();
+    for _ in 0..3 {
+        button.scroll_down();
+    }
     harness.run();
 
     harness.get_by_label("Hidden Button").click();
@@ -224,6 +225,7 @@ fn test_ime_composition_visuals() {
     let mut harness = Harness::new_ui_state(
         |ui, state| {
             egui::TextEdit::multiline(state)
+                .hint_text("Type here")
                 .desired_width(120.0)
                 .desired_rows(5)
                 .show(ui);

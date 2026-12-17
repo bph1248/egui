@@ -95,7 +95,7 @@ impl Default for RawInput {
     fn default() -> Self {
         Self {
             viewport_id: ViewportId::ROOT,
-            viewports: std::iter::once((ViewportId::ROOT, Default::default())).collect(),
+            viewports: core::iter::once((ViewportId::ROOT, Default::default())).collect(),
             screen_rect: None,
             max_texture_side: None,
             time: None,
@@ -134,9 +134,9 @@ impl RawInput {
             max_texture_side: self.max_texture_side.take(),
             time: self.time,
             predicted_dt: self.predicted_dt,
-            events: std::mem::take(&mut self.events),
+            events: core::mem::take(&mut self.events),
             hovered_files: self.hovered_files.clone(),
-            dropped_files: std::mem::take(&mut self.dropped_files),
+            dropped_files: core::mem::take(&mut self.dropped_files),
             focused: self.focused,
             system_theme: self.system_theme,
         }
@@ -170,7 +170,7 @@ impl RawInput {
         self.dropped_files.append(&mut dropped_files);
         self.focused = focused;
         self.system_theme = system_theme;
-        self.safe_area_insets = safe_area;
+        self.safe_area_insets = safe_area.or(self.safe_area_insets);
     }
 }
 
@@ -223,5 +223,36 @@ impl RawInput {
             ui.label(format!("events: {events:#?}"))
                 .on_hover_text("key presses etc");
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::epaint::MarginF32;
+
+    #[test]
+    fn append_preserves_latest_specified_safe_area_insets() {
+        let original = SafeAreaInsets(MarginF32::same(1.0));
+        let replacement = SafeAreaInsets(MarginF32::same(2.0));
+        let mut input = RawInput {
+            safe_area_insets: Some(original),
+            ..Default::default()
+        };
+
+        input.append(RawInput::default());
+        assert_eq!(input.safe_area_insets, Some(original));
+
+        input.append(RawInput {
+            safe_area_insets: Some(replacement),
+            ..Default::default()
+        });
+        assert_eq!(input.safe_area_insets, Some(replacement));
+
+        input.append(RawInput {
+            safe_area_insets: Some(SafeAreaInsets::default()),
+            ..Default::default()
+        });
+        assert_eq!(input.safe_area_insets, Some(SafeAreaInsets::default()));
     }
 }

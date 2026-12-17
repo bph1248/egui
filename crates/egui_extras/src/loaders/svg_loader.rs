@@ -1,4 +1,4 @@
-use std::{mem::size_of, sync::Arc};
+use alloc::sync::Arc;
 
 use ahash::HashMap;
 
@@ -28,7 +28,7 @@ impl SvgLoader {
 }
 
 fn is_supported(uri: &str) -> bool {
-    uri.ends_with(".svg")
+    egui::load::has_extension(uri, "svg")
 }
 
 impl Default for SvgLoader {
@@ -117,7 +117,7 @@ impl ImageLoader for SvgLoader {
             .values()
             .flat_map(|bucket| bucket.values())
             .map(|entry| match &entry.result {
-                Ok(image) => image.pixels.len() * size_of::<egui::Color32>(),
+                Ok(image) => size_of_val(image.pixels()),
                 Err(err) => err.len(),
             })
             .sum()

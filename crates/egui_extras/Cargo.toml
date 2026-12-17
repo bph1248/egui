@@ -31,10 +31,15 @@ rustdoc-args = ["--generate-link-to-definition"]
 default = ["dep:mime_guess2"]
 
 ## Shorthand for enabling all the different types of image loaders.
-all_loaders = ["file", "http", "image", "svg", "gif", "webp"]
+all_loaders = ["ehttp", "file", "image", "svg", "gif", "webp"]
 
 ## Enable [`DatePickerButton`] widget.
 datepicker = ["jiff"]
+
+## Add support for loading images over `http(s)://` with [`ehttp`](https://docs.rs/ehttp), using [`ring`](https://docs.rs/ring) for TLS.
+##
+## To use another HTTP client, implement `HttpFetcher` instead.
+ehttp = ["dep:ehttp", "ehttp/rustls-ring"]
 
 ## Add support for loading images from `file://` URIs.
 file = ["dep:mime_guess2"]
@@ -45,8 +50,6 @@ gif = ["image", "image/gif"]
 ## Support loading webp images.
 webp = ["image", "image/webp"]
 
-## Add support for loading images via HTTP.
-http = ["dep:ehttp"]
 
 ## Add support for loading images with the [`image`](https://docs.rs/image) crate.
 ##
@@ -64,6 +67,9 @@ svg = ["resvg"]
 
 ## Support rendering text in svg images.
 svg_text = ["svg", "resvg/text", "resvg/system-fonts"]
+
+## Support rendering inline raster images in svg images.
+svg_images = ["svg", "resvg/raster-images"]
 
 ## Enable better syntax highlighting using [`syntect`](https://docs.rs/syntect).
 syntect = ["dep:syntect"]
@@ -100,5 +106,11 @@ syntect = { workspace = true, optional = true, features = ["default-fancy"] }
 # svg feature
 resvg = { workspace = true, optional = true }
 
-# http feature
+# ehttp feature
 ehttp = { workspace = true, optional = true }
+
+[dev-dependencies]
+egui = { workspace = true, features = ["default_fonts"] }
+# Can't use a workspace dependency here since that adds a cyclic dep during publish
+egui_kittest = { path = "../egui_kittest", features = ["snapshot", "wgpu"] }
+tempfile.workspace = true

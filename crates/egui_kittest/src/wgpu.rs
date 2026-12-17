@@ -1,8 +1,8 @@
+use core::{iter::once, time::Duration};
 use std::sync::Arc;
-use std::{iter::once, time::Duration};
 
 use egui::TexturesDelta;
-use egui_wgpu::{RenderState, ScreenDescriptor, WgpuSetup, wgpu};
+use egui_wgpu::{RenderState, ScreenDescriptor, WgpuSetup};
 use image::RgbaImage;
 
 use crate::texture_to_image::texture_to_image;
@@ -230,7 +230,7 @@ impl crate::TestRenderer for WgpuTestRenderer {
 
         self.render_state
             .queue
-            .submit(std::iter::chain(user_buffers, once(encoder.finish())));
+            .submit(core::iter::chain(user_buffers, once(encoder.finish())));
 
         self.render_state
             .device
