@@ -31,7 +31,7 @@ pub struct State {
     /// This can be outside of the valid range while the user is
     /// rubber-banding past the edge of the content (see [`crate::style::KineticScrollStyle::rubber_band`]).
     /// See [`Self::clamped_offset`] and [`Self::unclamped_offset`].
-    offset: Vec2,
+    pub offset: Vec2,
 
     /// The largest valid offset, as of last frame: `content_size - viewport_size`.
     ///
@@ -977,7 +977,7 @@ impl ScrollArea {
 
             // Set the desired mouse cursors.
             if let Some(response) = &content_response_option {
-                if response.dragged()
+                if self.drag_by.map_or_else(|| response.dragged(), |button| response.dragged_by(button))
                     && let Some(cursor) = on_drag_cursor
                 {
                     ui.set_cursor_icon(cursor);
