@@ -697,6 +697,7 @@ impl Painter {
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                             | wgpu::TextureUsages::TEXTURE_BINDING,
                         view_formats: &[depth_format],
+                        texture_binding_view_dimension: None,
                     })
                     .create_view(&wgpu::TextureViewDescriptor::default()),
             );
@@ -724,6 +725,7 @@ impl Painter {
                         format: texture_format,
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                         view_formats: &[texture_format],
+                        texture_binding_view_dimension: None,
                     })
                     .create_view(&wgpu::TextureViewDescriptor::default()),
             );
@@ -1064,7 +1066,8 @@ impl Painter {
             let start = web_time::Instant::now();
             let submission = render_state
                 .queue
-                .submit(core::iter::chain(user_cmd_bufs, [encoded]));
+                .submit(core::iter::chain(user_cmd_bufs, [encoded]))
+                .expect("Render queue should always accept submissions");
             vsync_sec += start.elapsed().as_secs_f32();
             submission
         };
